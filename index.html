@@ -187,6 +187,10 @@ body{
 .dropdown-menu button:last-child{ border-bottom:none; }
 .dropdown-menu button:hover{ background:#f3f4f6; }
 
+.tabs{display:flex;gap:8px;padding:12px 15px 0;}
+.tabs button{flex:1;padding:12px;border:none;border-radius:10px;background:#e5e7eb;font-weight:bold;cursor:pointer;}
+.tabs button.active{background:#4f46e5;color:white;}
+
 /* ===== CONTAINER ===== */
 .container{ padding:15px; }
 
@@ -385,7 +389,7 @@ td.address-cell, td.note-cell{
     <div class="top-bar">
         <h2>📊 Order Admin Panel</h2>
         <div class="top-bar-actions">
-            <button class="icon-btn refresh-btn" onclick="loadOrders()">🔄 রিফ্রেশ</button>
+            <button class="icon-btn refresh-btn" onclick="refreshAll()">🔄 রিফ্রেশ</button>
             <button class="icon-btn logout-btn" onclick="logout()">🚪 লগআউট</button>
             <button class="menu-btn" id="menuBtn" title="আরও অপশন">⋮</button>
             <div class="dropdown-menu" id="dropdownMenu">
@@ -395,7 +399,12 @@ td.address-cell, td.note-cell{
         </div>
     </div>
 
-    <div class="container">
+    <div class="tabs">
+        <button id="tabOrders" class="active" onclick="showTab('orders')">📦 অর্ডার</button>
+        <button id="tabPayments" onclick="showTab('payments')">💰 পেমেন্ট</button>
+    </div>
+
+    <div class="container" id="ordersView">
 
         <div class="stats-grid">
             <div class="stat-card">
@@ -441,6 +450,25 @@ td.address-cell, td.note-cell{
         </div>
 
     </div>
+
+    <div class="container" id="paymentsView" style="display:none;">
+        <div class="stats-grid">
+            <div class="stat-card"><h3 id="payTotal">0</h3><p>মোট সাবমিট</p></div>
+            <div class="stat-card revenue"><h3 id="payAmount">৳0</h3><p>যাচাই হওয়া টাকা</p></div>
+        </div>
+        <div class="filter-bar">
+            <input type="text" id="paySearch" placeholder="🔍 নাম বা নম্বর দিয়ে সার্চ করুন">
+        </div>
+        <div class="table-container">
+            <table>
+                <thead><tr>
+                    <th>সময়</th><th>নাম</th><th>মাধ্যম</th><th>নম্বর</th><th>টাকা</th>
+                    <th>আইপি</th><th>মোবাইল</th><th>ওয়াইফাই</th><th>স্ট্যাটাস</th><th>অ্যাকশন</th>
+                </tr></thead>
+                <tbody id="paymentsBody"></tbody>
+            </table>
+        </div>
+    </div>
 </div>
 
 <script type="module">
@@ -469,6 +497,7 @@ const ORDERS_COLLECTION = "online_orders";
 const ADMIN_PASSWORD = "admin786";
 
 let allOrders = [];
+let allPayments = [];
 let isLoggedIn = false;
 
 window.tryLogin = function () {
@@ -496,17 +525,23 @@ window.logout = function () {
     document.getElementById("adminPasswordInput").value = "";
 };
 
+// কাস্টমারের লেখা যেন কোড হিসেবে না চলে
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
 window.loadOrders = async function () {
     document.getElementById("loader").style.display = "flex";
     try {
         const q = query(collection(db, ORDERS_COLLECTION), orderBy("timestamp", "desc"));
         const snap = await getDocs(q);
         allOrders = [];
+        allPayments = [];
         snap.forEach(ds => {
             const d = ds.data();
-            allOrders.push({ firebaseId: ds.id, ...d });
+            if (d.type === "payment") allPayments.push({ ...d, id: ds.id });
+            else allOrders.push({ firebaseId: ds.id, ...d });
         });
         renderOrders();
+        renderPayments();
     } catch (e) {
         console.error(e);
         alert("অর্ডার লোড করতে সমস্যা হয়েছে: " + e.message);
@@ -566,16 +601,16 @@ function renderOrders() {
         const addressText = [o.district, o.thana, o.address].filter(Boolean).join(", ");
 
         tr.innerHTML = `
-            <td>${o.createdAt || "-"}</td>
-            <td>${o.name || "-"}</td>
-            <td>${o.phone || "-"}</td>
-            <td class="address-cell">${addressText || "-"}</td>
-            <td class="address-cell">${o.pickupPoint || "-"}</td>
-            <td>${o.product || "-"}</td>
-            <td>${o.qty || 0}</td>
-            <td>৳${(o.deliveryCharge || 0).toLocaleString()}</td>
-            <td><b>৳${(o.totalPrice || 0).toLocaleString()}</b></td>
-            <td class="note-cell">${o.note || "-"}</td>
+            <td>${esc(o.createdAt || "-")}</td>
+            <td>${esc(o.name || "-")}</td>
+            <td>${esc(o.phone || "-")}</td>
+            <td class="address-cell">${esc(addressText || "-")}</td>
+            <td class="address-cell">${esc(o.pickupPoint || "-")}</td>
+            <td>${esc(o.product || "-")}</td>
+            <td>${esc(o.qty || 0)}</td>
+            <td>৳${esc((o.deliveryCharge || 0).toLocaleString())}</td>
+            <td><b>৳${esc((o.totalPrice || 0).toLocaleString())}</b></td>
+            <td class="note-cell">${esc(o.note || "-")}</td>
             <td>${statusLabel(o.status)}</td>
             <td class="action-cell"></td>
         `;
@@ -629,6 +664,62 @@ async function deleteOrder(order) {
 
 document.getElementById("searchInput").addEventListener("input", renderOrders);
 document.getElementById("statusFilter").addEventListener("change", renderOrders);
+
+// ===== PAYMENTS =====
+window.refreshAll = function () { loadOrders(); };
+
+window.showTab = function (tab) {
+    const pay = tab === "payments";
+    document.getElementById("ordersView").style.display = pay ? "none" : "block";
+    document.getElementById("paymentsView").style.display = pay ? "block" : "none";
+    document.getElementById("tabOrders").classList.toggle("active", !pay);
+    document.getElementById("tabPayments").classList.toggle("active", pay);
+};
+
+const PAY_STATUS = { pending: "⏳ পেন্ডিং", verified: "✅ যাচাই হয়েছে", rejected: "❌ ভুয়া" };
+const PAY_CLASS = { pending: "status-pending", verified: "status-delivered", rejected: "status-cancelled" };
+
+function renderPayments() {
+    const q = document.getElementById("paySearch").value.trim().toLowerCase();
+    document.getElementById("payTotal").innerText = allPayments.length;
+    document.getElementById("payAmount").innerText = "৳" + allPayments
+        .filter(p => p.status === "verified")
+        .reduce((s, p) => s + (Number(p.amount) || 0), 0).toLocaleString();
+
+    const list = allPayments.filter(p => !q || (p.name + " " + p.number).toLowerCase().includes(q));
+    const tbody = document.getElementById("paymentsBody");
+    tbody.innerHTML = list.length ? "" : '<tr class="empty-row"><td colspan="10">কোনো পেমেন্ট পাওয়া যায়নি</td></tr>';
+
+    list.forEach(p => {
+        const tr = document.createElement("tr");
+        const cells = [String(p.time || "-").replace("T", " "), p.name, p.method, p.number, p.amount, p.ip, p.brand, p.wifi];
+        tr.innerHTML = cells.map(v => `<td>${esc(v || "-")}</td>`).join("") +
+            `<td><span class="status-badge ${PAY_CLASS[p.status] || "status-pending"}">${PAY_STATUS[p.status] || PAY_STATUS.pending}</span></td><td class="action-cell"></td>`;
+        const cell = tr.querySelector(".action-cell");
+        const button = (text, cls, fn) => {
+            const b = document.createElement("button");
+            b.className = "act-btn " + cls;
+            b.innerText = text;
+            b.onclick = async () => {
+                try { await fn(); renderPayments(); }
+                catch (e) { alert("সমস্যা: " + e.message); }
+            };
+            cell.appendChild(b);
+        };
+        const setStatus = status => async () => { await updateDoc(doc(db, ORDERS_COLLECTION, p.id), { status }); p.status = status; };
+        if (p.status === "pending") {
+            button("✅ যাচাই", "act-deliver", setStatus("verified"));
+            button("❌ ভুয়া", "act-cancel", setStatus("rejected"));
+        }
+        button("🗑️ ডিলিট", "act-delete", async () => {
+            if (!confirm(`"${p.name}" এর পেমেন্ট ডিলিট করবেন?`)) return;
+            await deleteDoc(doc(db, ORDERS_COLLECTION, p.id));
+            allPayments = allPayments.filter(x => x.id !== p.id);
+        });
+        tbody.appendChild(tr);
+    });
+}
+document.getElementById("paySearch").addEventListener("input", renderPayments);
 
 // ===== THREE-DOT MENU =====
 const menuBtn = document.getElementById("menuBtn");
@@ -708,4 +799,4 @@ window.downloadPDF = function () {
 </script>
 
 </body>
-        </html>
+</html>
